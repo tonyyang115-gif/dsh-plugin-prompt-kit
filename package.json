@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-prompt-kit",
   "displayName": "DSH Prompt Kit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DSH 提示词助手原生插件：场景模板库、内联变量表单、斜杠触发与流式草稿优化",
   "author": "tonyyang115-gif",
   "license": "MIT",

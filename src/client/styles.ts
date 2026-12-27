@@ -41,7 +41,13 @@ body[data-ds-dark-theme] {
   --pk-veil: rgba(0, 0, 0, .5);
 }
 
-/* 工具行紧凑入口按钮 */
+/* 工具行紧凑入口按钮组 */
+.pk-entry-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
 .pk-entry {
   box-sizing: border-box;
   height: 27px;

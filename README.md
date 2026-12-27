@@ -4,7 +4,7 @@ DeepSeek Harness（DSH）提示词助手原生插件，提供**场景模板库**
 
 ## 核心能力
 
-- **统一工具行入口**：在输入框左侧提供「提示词库」、右侧提供「优化」，新会话与普通会话位置一致，不占用底栏配额与状态区域。
+- **统一工具行入口**：在输入框左侧工具行并排提供「提示词库」与「提示词优化」，新会话与普通会话位置一致，不占用右侧工具栏及底栏配额区域。
 - **提示词库与内联变量**：支持模糊搜索、场景筛选、收藏、最近使用（MRU）、新建/编辑/停用/删除、实时高亮预览与变量表单，以及 JSON 导出/导入（含 schema 校验与幂等去重）。
 - **斜杠命令触发**：在输入框键入 `/` 快速检索并选择模板；纯文本直接替换触发词，含变量模板自动弹出变量表单。
 - **草稿流式优化**：支持 5 档模式（轻量润色 / 结构化改写 / 补全约束 / 编写系统提示词 / 自定义）、独立模型切换、思考链（`reasoning-delta`）过滤、双栏差异对比（轻量润色默认开启，其余默认关闭）、单轮追问微调与中断取消。
@@ -17,13 +17,13 @@ DeepSeek Harness（DSH）提示词助手原生插件，提供**场景模板库**
 安装到 **Desktop**（需先打开过一次 Desktop 并完全退出）：
 
 ```bash
-dsh plugin --profile desktop add file:/path/to/dsh-plugin-prompt-kit-0.1.0.tgz
+dsh plugin --profile desktop add file:/path/to/dsh-plugin-prompt-kit-0.1.1.tgz
 ```
 
 安装到 **Web**：
 
 ```bash
-dsh plugin --profile web add file:/path/to/dsh-plugin-prompt-kit-0.1.0.tgz
+dsh plugin --profile web add file:/path/to/dsh-plugin-prompt-kit-0.1.1.tgz
 ```
 
 ### 本地开发链接

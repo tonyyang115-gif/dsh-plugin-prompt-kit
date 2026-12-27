@@ -183,56 +183,49 @@ function useBindSession(props: HostSlotProps) {
 
 const FROZEN_PHASES = new Set(["adjudicating", "submitting", "sending"]);
 
-function LibraryEntryButton(props: HostSlotProps) {
+function PromptKitEntries(props: HostSlotProps) {
   const snap = usePromptKitSnapshot();
   const { sessionId, inputState, blocked } = useBindSession(props);
   if (!sessionId) return null;
   const phase = inputState?.phase ?? "plain";
   // 只读三态或 ComposerBlock 禁用；命令模式 claimed 态仍允许打开提示词库浏览与复制
-  const locked = FROZEN_PHASES.has(phase) || blocked;
-  const active = snap.panel === "lib" || snap.panel === "edit";
-
-  return (
-    <button
-      type="button"
-      className={`pk-entry${active ? " is-active" : ""}`}
-      disabled={locked}
-      aria-expanded={active}
-      title={locked ? "会话正忙或已锁定，编辑器只读" : "提示词库"}
-      onClick={() => {
-        if (active) promptKitController.close();
-        else promptKitController.openLibrary(sessionId);
-      }}
-    >
-      <Icon name="library" />
-      <span className="pk-entry-label">提示词库</span>
-    </button>
-  );
-}
-
-function OptimizeEntryButton(props: HostSlotProps) {
-  const snap = usePromptKitSnapshot();
-  const { sessionId, inputState, blocked } = useBindSession(props);
-  if (!sessionId) return null;
-  const readonly = (inputState?.phase ?? "plain") !== "plain" || blocked;
+  const libLocked = FROZEN_PHASES.has(phase) || blocked;
+  const optReadonly = phase !== "plain" || blocked;
   const empty = (inputState?.draft ?? "").trim().length === 0;
-  const active = snap.panel === "opt";
+  const libActive = snap.panel === "lib" || snap.panel === "edit";
+  const optActive = snap.panel === "opt";
 
   return (
-    <button
-      type="button"
-      className={`pk-entry is-opt${active ? " is-active" : ""}`}
-      disabled={readonly || empty}
-      aria-expanded={active}
-      title={readonly ? "会话正忙，编辑器只读" : empty ? "先输入草稿后即可优化" : "优化当前草稿"}
-      onClick={() => {
-        if (active) promptKitController.close();
-        else promptKitController.openOptimizer(sessionId);
-      }}
-    >
-      <Icon name="spark" />
-      <span className="pk-entry-label">优化</span>
-    </button>
+    <span className="pk-entry-group">
+      <button
+        type="button"
+        className={`pk-entry${libActive ? " is-active" : ""}`}
+        disabled={libLocked}
+        aria-expanded={libActive}
+        title={libLocked ? "会话正忙或已锁定，编辑器只读" : "提示词库"}
+        onClick={() => {
+          if (libActive) promptKitController.close();
+          else promptKitController.openLibrary(sessionId);
+        }}
+      >
+        <Icon name="library" />
+        <span className="pk-entry-label">提示词库</span>
+      </button>
+      <button
+        type="button"
+        className={`pk-entry is-opt${optActive ? " is-active" : ""}`}
+        disabled={optReadonly || empty}
+        aria-expanded={optActive}
+        title={optReadonly ? "会话正忙或已锁定，编辑器只读" : empty ? "先输入草稿后即可优化" : "优化当前草稿"}
+        onClick={() => {
+          if (optActive) promptKitController.close();
+          else promptKitController.openOptimizer(sessionId);
+        }}
+      >
+        <Icon name="spark" />
+        <span className="pk-entry-label">提示词优化</span>
+      </button>
+    </span>
   );
 }
 
@@ -241,7 +234,7 @@ export function apply(ctx: any): void {
   const disposers: Array<() => void> = [];
   disposers.push(mountPortalHost());
 
-  // 单项降级保护：单个槽位或触发器失败不影响宿主会话界面
+  // 合并为单个紧凑入口组注册到左侧工具行，保证紧邻并排且腾空右侧工具栏
   // 必须通过 inject(sessionId) 显式注入 sessionId（SessionStandardProps 不含该字段）
   try {
     if (ctx?.slots?.inject && ctx?.slots?.register) {
@@ -249,33 +242,14 @@ export function apply(ctx: any): void {
         ctx.slots.register(
           {
             name: "conversation.input.left",
-            id: "prompt-kit-library",
+            id: "prompt-kit-entries",
             order: 40,
             inject: (sessionId?: string) => ({ sessionId }),
           },
-          LibraryEntryButton,
+          PromptKitEntries,
         ),
       );
       if (typeof disposeLeft === "function") disposers.push(disposeLeft);
-    }
-  } catch {
-    // ignore slot failure
-  }
-
-  try {
-    if (ctx?.slots?.inject && ctx?.slots?.register) {
-      const disposeRight = ctx.slots.inject("conversation.input.right", () =>
-        ctx.slots.register(
-          {
-            name: "conversation.input.right",
-            id: "prompt-kit-optimize",
-            order: 15,
-            inject: (sessionId?: string) => ({ sessionId }),
-          },
-          OptimizeEntryButton,
-        ),
-      );
-      if (typeof disposeRight === "function") disposers.push(disposeRight);
     }
   } catch {
     // ignore slot failure
