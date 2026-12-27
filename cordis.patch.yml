@@ -1,0 +1,4 @@
+# dsh-plugin-prompt-kit bundle patch
+- insert:
+    - id: prompt-kit
+      name: 'dsh-plugin-prompt-kit'
