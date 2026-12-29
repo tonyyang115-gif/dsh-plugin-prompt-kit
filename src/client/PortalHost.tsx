@@ -49,7 +49,9 @@ export function PortalHost() {
   const modalRef = useRef<HTMLElement | null>(null);
   const confirmRef = useRef<HTMLDivElement | null>(null);
   const jsonDlgRef = useRef<HTMLDivElement | null>(null);
+  const historyRef = useRef<HTMLDivElement | null>(null);
   const [jsonKind, setJsonKind] = useState<"export" | "import" | null>(null);
+  const [rollingBack, setRollingBack] = useState<string | null>(null);
   const [jsonText, setJsonText] = useState("");
   const [jsonErr, setJsonErr] = useState("");
   const [toastAnchor, setToastAnchor] = useState<ToastAnchor>({ left: "50%", bottom: 120 });
@@ -65,11 +67,13 @@ export function PortalHost() {
   useEffect(() => {
     const activeContainer = snap.confirmDialog
       ? confirmRef.current
-      : jsonKind
-        ? jsonDlgRef.current
-        : snap.panel !== "closed"
-          ? modalRef.current
-          : null;
+      : snap.history
+        ? historyRef.current
+        : jsonKind
+          ? jsonDlgRef.current
+          : snap.panel !== "closed"
+            ? modalRef.current
+            : null;
     if (!activeContainer) return;
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -79,6 +83,8 @@ export function PortalHost() {
         // 按最上层弹窗优先关闭
         if (snap.confirmDialog) {
           promptKitController.closeConfirm();
+        } else if (snap.history) {
+          promptKitController.closeHistory();
         } else if (jsonKind) {
           setJsonKind(null);
         } else if (snap.panel === "edit" && snap.activeSessionId) {
@@ -108,7 +114,7 @@ export function PortalHost() {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [snap.panel, snap.activeSessionId, snap.confirmDialog, jsonKind]);
+  }, [snap.panel, snap.activeSessionId, snap.confirmDialog, snap.history, jsonKind]);
 
   const openJsonDialog = async (kind: "export" | "import") => {
     setJsonErr("");
@@ -314,6 +320,71 @@ export function PortalHost() {
                 }}
               >
                 {snap.confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
+      {snap.history && (
+        <>
+          <div className="pk-subdialog-veil" onClick={() => promptKitController.closeHistory()} />
+          <div ref={historyRef} className="pk-subdialog" role="dialog" aria-modal="true" aria-label="版本历史">
+            <h3>版本历史</h3>
+            <p>回滚会把当前内容也存入历史，因此可以再次撤销。</p>
+            {snap.history.revisions.length === 0 ? (
+              <p className="pk-sub">该模板还没有历史版本</p>
+            ) : (
+              <div className="pk-scroll" style={{ maxHeight: 320 }}>
+                {snap.history.revisions.map((rev) => (
+                  <div
+                    key={rev.revisionId}
+                    className="pk-col"
+                    style={{ gap: 4, padding: "8px 0", borderTop: "1px solid var(--pk-line)" }}
+                  >
+                    <div className="pk-row">
+                      <strong className="pk-clip">{rev.name}</strong>
+                      <span className="pk-small pk-sub">{new Date(rev.savedAt).toLocaleString()}</span>
+                      <span className="pk-grow" />
+                      <button
+                        type="button"
+                        className="pk-btn sm"
+                        disabled={rollingBack !== null}
+                        onClick={() => {
+                          setRollingBack(rev.revisionId);
+                          void promptKitController
+                            .rollbackTemplate(rev.revisionId)
+                            .finally(() => setRollingBack(null));
+                        }}
+                      >
+                        <Icon name="redo" />
+                        <span>{rollingBack === rev.revisionId ? "回滚中…" : "回滚"}</span>
+                      </button>
+                    </div>
+                    <pre
+                      className="pk-small"
+                      style={{
+                        margin: 0,
+                        whiteSpace: "pre-wrap",
+                        wordBreak: "break-word",
+                        maxHeight: 96,
+                        overflowY: "auto",
+                      }}
+                    >
+                      {rev.body}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="pk-row">
+              <span className="pk-grow" />
+              <button
+                type="button"
+                className="pk-btn outline"
+                onClick={() => promptKitController.closeHistory()}
+              >
+                关闭
               </button>
             </div>
           </div>

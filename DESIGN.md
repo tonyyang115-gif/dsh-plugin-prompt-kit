@@ -2,7 +2,7 @@
 
 > **适用宿主**：DeepSeek Harness（DSH）`>=0.2.2-rc.1 <0.3.0-0`  
 > **配套交互原型**：[prompt-kit-v2.html](file:///Users/tonyyang/Documents/DSH/dsh-plugin-prompt-kit/prototype/prompt-kit-v2.html)  
-> **文档状态**：M1/M2 设计基线；最新写回与交互细节以 `src/` 源码为准
+> **文档状态**：M1–M3 设计与交付基线；最新写回与交互细节以 `src/` 源码为准
 
 ---
 
@@ -202,6 +202,32 @@ export interface PromptTemplate {
   updatedAt: string;
 }
 
+export interface TemplateRevision {
+  revisionId: string;
+  name: string;
+  description: string;
+  scene: TemplateScene;
+  icon: string;
+  body: string;
+  savedAt: string;
+}
+
+export interface PresetInfo {
+  id: string;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  broken?: string;
+}
+
+export interface PresetsPayload {
+  ok: true;
+  available: boolean;
+  presets: PresetInfo[];
+  current: string | null;
+  presetBindings: Record<string, string[]>;
+}
+
 export interface PromptKitState {
   version: 1;
   mruIds: string[];           // 最多保留 3–5 项
@@ -210,6 +236,7 @@ export interface PromptKitState {
     provider: string;
     model: string;
   } | null;
+  presetBindings: Record<string, string[]>; // agentPreset id -> 置顶模板 id 列表（按序）
 }
 
 export interface OptimizeRequest {
@@ -251,6 +278,7 @@ export type OptimizeStreamEvent =
 - **文件**：
   - `templates.json`：`{ version: 1, templates: PromptTemplate[] }`（首次启动时种子化内置模板）。
   - `state.json`：`PromptKitState`。
+  - `history.json`：`{ version: 1, revisions: Record<string, TemplateRevision[]> }`（单模板最新在前上限 20 条；附属状态，解析异常仅记录告警并按空历史启动，写失败不阻断主保存）。
 - **写入原子性**：使用 Node 原生同目录临时文件 + `fs.rename` 原子替换（`writeFile(tmp)` → `rename(tmp, target)`），零外部依赖。
 - **导入/导出**：显式 `GET /export` 与 `POST /import` 操作；导入先执行严格字段校验（非空 `name`/`body`、合法 `scene` 白名单、长度上限），校验失败拒绝写入且不污染原文件。
 - **安全边界**：所有模板内容一律按纯文本存储与渲染，不解析 HTML、不执行脚本。
@@ -280,7 +308,10 @@ export const inject = ['connection', 'agents', 'llm'];
 | `/api/prompt-kit/templates/delete` | `POST` | 仅允许删除 `source === 'user'` 的模板 |
 | `/api/prompt-kit/templates/export` | `GET` | 导出全量 `templates.json` |
 | `/api/prompt-kit/templates/import` | `POST` | schema 校验后合并或导入用户模板 |
-| `/api/prompt-kit/state` | `POST` | 更新 `mruIds`、`lastOptimizeMode`、`optimizeModel` |
+| `/api/prompt-kit/templates/history` | `GET` | 按 `id` 查询模板版本历史 |
+| `/api/prompt-kit/templates/rollback` | `POST` | 将用户模板回滚到指定 `revisionId`（原内容压入历史，可再次撤销） |
+| `/api/prompt-kit/presets` | `GET` | 查询可用 `agentPresets`、当前会话 `current` 与 `presetBindings`（`agentPresets` / `sessions` 为可选依赖，缺失时返回 `available: false` 降级） |
+| `/api/prompt-kit/state` | `POST` | 更新 `mruIds`、`lastOptimizeMode`、`optimizeModel`、`presetBindings` |
 | `/api/prompt-kit/optimize` | `POST` | SSE 流式优化（返回 `text/event-stream`） |
 
 ### 5.3 SSE 流式优化与防串台时序
@@ -461,7 +492,7 @@ dsh-plugin-prompt-kit/
 |---|---|---|
 | **M1（模板闭环）** | 脚手架 + 双端构建 + `input.left` 入口 + `store.ts` 原子存储 + 03 提示词库（MRU、内联变量、新建/编辑/停用/收藏、JSON 导入导出）+ 安全写回（追加原生 undo + 整段替换 12s 撤销 Toast） | ① **空白新会话（已建立 session）与普通会话均恒定同位可见；无 session 启动态不渲染且无报错**；② `composer.dock` 零侵入；③ 内置/用户模板均支持 text/default/select/date；④ 重启后模板与 MRU 保留；⑤ 非法 JSON 导入被拒且原库不受影响；⑥ 含 `occurrences` 或只读三态下禁止误替换；⑦ 浅色/深色模式下各目视确认面板层级与文字对比度达标 |
 | **M2（优化与斜杠闭环）** | `input.right` 入口 + `optimizer.ts` SSE 路由 + 04 优化面板（5 档模式、模型下拉、智能默认 Diff、追问微调、取消与 `draftRev` 防串台）+ `/` 斜杠触发源 | ① 16 字短草稿结构化扩写无截断；② 思考模型不把思考链输出到正文；③ 生成中改草稿或取消不会串台覆盖；④ 替换后可通过 Toast 或「恢复上一版」还原；⑤ 输入 `/` 可匹配模板且带变量项通过 `onPick -> 'handled'` 打开变量表单 |
-| **M3（可选演进）** | 模板版本历史回滚、`agentPresets` 按预设绑定默认模板组（仅在 M1–M2 真实高频使用有明确诉求后立项） | 切换 preset 自动置顶对应模板组 |
+| **M3（已完成并实机验收）** | 用户模板版本历史回滚（`history.json`、上限 20 条、可再撤销）、`agentPresets` 按预设绑定置顶模板组（**置顶范围仅作用于提示词库面板，不影响 `/` 斜杠候选排序**） | 实机验收通过：双 preset 会话切换置顶隔离、置顶后删除级联清理、编辑→回滚→再撤销（内置模板不暴露历史入口）、逐层关闭链均正常 |
 
 ### 7.4 已知边界与限制
 

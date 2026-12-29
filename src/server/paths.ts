@@ -7,6 +7,7 @@ export interface PromptKitPaths {
   dataDir: string;
   templatesPath: string;
   statePath: string;
+  historyPath: string;
 }
 
 /**
@@ -28,6 +29,7 @@ export function resolvePromptKitPaths(env: NodeJS.ProcessEnv = process.env): Pro
     dataDir,
     templatesPath: join(dataDir, "templates.json"),
     statePath: join(dataDir, "state.json"),
+    historyPath: join(dataDir, "history.json"),
   };
 }
 

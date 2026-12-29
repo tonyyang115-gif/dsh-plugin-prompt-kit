@@ -68,6 +68,17 @@ export interface PromptTemplate {
   updatedAt: string;
 }
 
+/** 模板的一次历史快照：回滚时用它覆盖模板的可编辑字段。 */
+export interface TemplateRevision {
+  revisionId: string;
+  name: string;
+  description: string;
+  scene: TemplateScene;
+  icon: string;
+  body: string;
+  savedAt: string;
+}
+
 export interface ModelRef {
   provider: string;
   model: string;
@@ -86,6 +97,24 @@ export interface PromptKitState {
   mruIds: string[];
   lastOptimizeMode: OptimizeMode;
   optimizeModel: ModelRef | null;
+  /** agentPreset id → 置顶的模板 id（按序）。 */
+  presetBindings: Record<string, string[]>;
+}
+
+export interface PresetInfo {
+  id: string;
+  name: string;
+  description: string;
+  isDefault: boolean;
+  broken?: string;
+}
+
+export interface PresetsPayload {
+  ok: true;
+  available: boolean;
+  presets: PresetInfo[];
+  current: string | null;
+  presetBindings: Record<string, string[]>;
 }
 
 export interface BootstrapPayload {

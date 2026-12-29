@@ -2,8 +2,10 @@ import type {
   ModelRef,
   OptimizeMode,
   OptimizeModelOption,
+  PresetInfo,
   PromptKitState,
   PromptTemplate,
+  TemplateRevision,
 } from "../shared/types.ts";
 import { promptKitApi } from "./api.ts";
 
@@ -55,6 +57,9 @@ export interface ControllerSnapshot {
   confirmDialog: ConfirmDialogState | null;
   toast: ToastNotice | null;
   lastOptBackup: { sessionId: string; oldDraft: string; afterDraft: string } | null;
+  presets: PresetInfo[];
+  presetId: string | null;
+  history: { templateId: string; revisions: TemplateRevision[] } | null;
 }
 
 type Listener = () => void;
@@ -64,6 +69,7 @@ const DEFAULT_STATE: PromptKitState = {
   mruIds: [],
   lastOptimizeMode: "structure",
   optimizeModel: null,
+  presetBindings: {},
 };
 
 /**
@@ -92,6 +98,9 @@ export class PromptKitController {
     confirmDialog: null,
     toast: null,
     lastOptBackup: null,
+    presets: [],
+    presetId: null,
+    history: null,
   };
 
   subscribe = (listener: Listener): (() => void) => {
@@ -169,13 +178,97 @@ export class PromptKitController {
     },
   ): void {
     void this.ensureLoaded();
+    // 切换会话先清掉上一个会话的 preset，避免新会话短暂沿用旧置顶
+    const switched = this.snap.activeSessionId !== sessionId;
     this.emit({
       panel: "lib",
       activeSessionId: sessionId,
       editingTemplate: null,
       slashSpan: options?.slashSpan ?? null,
+      ...(switched ? { presets: [], presetId: null } : {}),
       ...(options?.templateId ? { selectedTemplateId: options.templateId } : {}),
     });
+    void this.refreshPresets(sessionId);
+  }
+
+  /**
+   * 查询当前会话的 agentPreset 与其绑定的模板组；宿主未提供该服务时降级为无置顶。
+   */
+  async refreshPresets(sessionId: string): Promise<void> {
+    if (!sessionId) return;
+    try {
+      const payload = await promptKitApi.getPresets(sessionId);
+      // 慢请求返回时若已切到别的会话，丢弃结果避免串台
+      if (this.snap.activeSessionId !== sessionId) return;
+      this.emit({
+        presets: payload.presets,
+        presetId: payload.current,
+        state: { ...this.snap.state, presetBindings: payload.presetBindings ?? {} },
+      });
+    } catch {
+      if (this.snap.activeSessionId !== sessionId) return;
+      this.emit({ presets: [], presetId: null });
+    }
+  }
+
+  isPresetBound(templateId: string): boolean {
+    const presetId = this.snap.presetId;
+    if (!presetId) return false;
+    return (this.snap.state.presetBindings[presetId] ?? []).includes(templateId);
+  }
+
+  async togglePresetBinding(templateId: string): Promise<void> {
+    const presetId = this.snap.presetId;
+    if (!presetId) {
+      this.showNotice("当前会话没有绑定 agentPreset");
+      return;
+    }
+    const prevBindings = this.snap.state.presetBindings;
+    const current = prevBindings[presetId] ?? [];
+    const nextIds = current.includes(templateId)
+      ? current.filter((id) => id !== templateId)
+      : [...current, templateId];
+    const nextBindings: Record<string, string[]> = { ...prevBindings, [presetId]: nextIds };
+    if (nextIds.length === 0) delete nextBindings[presetId];
+
+    this.emit({ state: { ...this.snap.state, presetBindings: nextBindings } });
+    try {
+      const res = await promptKitApi.updateState({ presetBindings: nextBindings });
+      this.emit({ state: res.state });
+      this.showNotice(nextIds.includes(templateId) ? "已置顶到当前预设" : "已从当前预设移除");
+    } catch (err) {
+      this.emit({ state: { ...this.snap.state, presetBindings: prevBindings } });
+      this.showNotice(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async openHistory(templateId: string): Promise<void> {
+    try {
+      const res = await promptKitApi.getHistory(templateId);
+      this.emit({ history: { templateId, revisions: res.revisions } });
+    } catch (err) {
+      this.showNotice(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  closeHistory(): void {
+    this.emit({ history: null });
+  }
+
+  async rollbackTemplate(revisionId: string): Promise<void> {
+    const history = this.snap.history;
+    if (!history) return;
+    try {
+      const res = await promptKitApi.rollbackTemplate(history.templateId, revisionId);
+      this.emit({
+        templates: res.templates,
+        selectedTemplateId: res.template.id,
+        history: null,
+      });
+      this.showNotice(`已回滚到历史版本：${res.template.name}`);
+    } catch (err) {
+      this.showNotice(err instanceof Error ? err.message : String(err));
+    }
   }
 
   openOptimizer(sessionId: string): void {
@@ -204,6 +297,10 @@ export class PromptKitController {
       templates,
       ...(selectId !== undefined ? { selectedTemplateId: selectId } : {}),
     });
+  }
+
+  setState(state: PromptKitState): void {
+    this.emit({ state });
   }
 
   openConfirm(dialog: ConfirmDialogState): void {
@@ -247,6 +344,7 @@ export class PromptKitController {
       editingTemplate: null,
       slashSpan: null,
       confirmDialog: null,
+      history: null,
     });
   }
 

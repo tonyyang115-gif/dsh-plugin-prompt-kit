@@ -1,4 +1,4 @@
-import { API_BASE, OPTIMIZE_MODES, PLUGIN_NAME, type OptimizeMode, type OptimizeRequest } from "../shared/types.ts";
+import { API_BASE, OPTIMIZE_MODES, PLUGIN_NAME, type OptimizeMode, type OptimizeRequest, type PresetInfo } from "../shared/types.ts";
 import { createOptimizeStream, listAvailableModels } from "./optimizer.ts";
 import { PromptKitError, type PromptKitStore } from "./store.ts";
 
@@ -80,6 +80,23 @@ interface RouteSpec {
   handler: (request: Request) => Promise<Response> | Response;
 }
 
+/** agentPresets / sessions 均为可选依赖：缺失时相关能力降级，不影响插件加载。 */
+function optionalService(ctx: any, key: string): any {
+  try {
+    return ctx?.get?.(key, false) ?? ctx?.get?.(key) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function searchParam(request: Request, name: string): string {
+  try {
+    return (new URL(request.url, "http://localhost").searchParams.get(name) ?? "").trim();
+  } catch {
+    return "";
+  }
+}
+
 /**
  * 全部路由统一通过 `ctx.connection.fetch.register` 挂载在 `/api/prompt-kit/*`，
  * 直接继承宿主同源鉴权与 owner 校验链。
@@ -153,6 +170,70 @@ export function registerPromptKitRoutes(
           skippedCount: result.skippedCount,
           templates: result.templates,
         });
+      },
+    },
+    {
+      subPath: "/templates/history",
+      methods: ["GET"],
+      handler: (request) => {
+        const templateId = searchParam(request, "id");
+        return jsonResponse({ ok: true, templateId, revisions: store.listHistory(templateId) });
+      },
+    },
+    {
+      subPath: "/templates/rollback",
+      methods: ["POST"],
+      handler: async (request) => {
+        const body = await parseJsonBody(request);
+        const template = store.rollbackTemplate(body.id, body.revisionId);
+        return jsonResponse({ ok: true, template, templates: store.listTemplates() });
+      },
+    },
+    {
+      subPath: "/presets",
+      methods: ["GET"],
+      handler: async (request) => {
+        const sessionId = searchParam(request, "sessionId");
+        const presetBindings = store.getState().presetBindings;
+        const service = optionalService(ctx, "agentPresets");
+        if (!service) {
+          return jsonResponse({ ok: true, available: false, presets: [], current: null, presetBindings });
+        }
+
+        let presets: PresetInfo[] = [];
+        try {
+          const rows = await service.list();
+          presets = (Array.isArray(rows) ? rows : [])
+            .filter((row: any) => row && typeof row.id === "string" && row.id.trim())
+            .map((row: any) => ({
+              id: String(row.id),
+              name: typeof row.name === "string" && row.name.trim() ? row.name : String(row.id),
+              description: typeof row.description === "string" ? row.description : "",
+              isDefault: Boolean(row.isDefault),
+              broken: typeof row.broken === "string" ? row.broken : undefined,
+            }));
+        } catch {
+          presets = [];
+        }
+
+        let current: string | null = null;
+        const session = sessionId ? optionalService(ctx, "sessions")?.get?.(sessionId) : null;
+        if (session) {
+          try {
+            const resolved = service.presetForSession(session);
+            current = typeof resolved === "string" && resolved.trim() ? resolved.trim() : null;
+          } catch {
+            current = null;
+          }
+          if (!current) {
+            const header = session.header ?? session;
+            if (typeof header?.agentPreset === "string" && header.agentPreset.trim()) {
+              current = header.agentPreset.trim();
+            }
+          }
+        }
+
+        return jsonResponse({ ok: true, available: true, presets, current, presetBindings });
       },
     },
     {

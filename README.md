@@ -9,6 +9,7 @@ DeepSeek Harness（DSH）提示词助手原生插件，提供**场景模板库**
 - **斜杠命令触发**：在输入框键入 `/` 快速检索并选择模板；纯文本直接替换触发词，含变量模板自动弹出变量表单。
 - **草稿流式优化**：支持 5 档模式（轻量润色 / 结构化改写 / 补全约束 / 编写系统提示词 / 自定义）、独立模型切换、思考链（`reasoning-delta`）过滤、双栏差异对比（轻量润色默认开启，其余默认关闭）、单轮追问微调与中断取消。
 - **安全写回与撤销**：尊重草稿版本、只读状态与引用结构（`@` 引用 chip / 引用块）；纯文本追加支持原生 `Cmd/Ctrl+Z`，整段替换前二次确认并弹出 12 秒撤销提示条（动态锚定在输入框上方 12px，用户续编后拒绝误覆盖并提供复制原稿）。
+- **版本历史与预设置顶**：用户模板原地编辑自动保留最近 20 条历史快照并支持可撤销回滚；按当前会话 `agentPreset` 置顶绑定模板组（仅作用于提示词库面板）。
 
 ## 安装方式
 
@@ -17,13 +18,13 @@ DeepSeek Harness（DSH）提示词助手原生插件，提供**场景模板库**
 安装到 **Desktop**（需先打开过一次 Desktop 并完全退出）：
 
 ```bash
-dsh plugin --profile desktop add file:/path/to/dsh-plugin-prompt-kit-0.1.1.tgz
+dsh plugin --profile desktop add file:/path/to/dsh-plugin-prompt-kit-0.2.0.tgz
 ```
 
 安装到 **Web**：
 
 ```bash
-dsh plugin --profile web add file:/path/to/dsh-plugin-prompt-kit-0.1.1.tgz
+dsh plugin --profile web add file:/path/to/dsh-plugin-prompt-kit-0.2.0.tgz
 ```
 
 ### 本地开发链接
@@ -49,6 +50,7 @@ dsh plugin --profile desktop add link:/path/to/dsh-plugin-prompt-kit
 
 - `~/.dsh/plugins/prompt-kit/templates.json`（或 `$DSH_HOME/plugins/prompt-kit/`）
 - `~/.dsh/plugins/prompt-kit/state.json`
+- `~/.dsh/plugins/prompt-kit/history.json`（用户模板版本历史，单模板上限 20 条）
 
 ## 开发与打包
 

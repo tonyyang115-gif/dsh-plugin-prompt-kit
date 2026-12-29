@@ -5,6 +5,8 @@ import {
   type OptimizeStreamEvent,
   type PromptKitState,
   type PromptTemplate,
+  type PresetsPayload,
+  type TemplateRevision,
   type TemplateScene,
 } from "../shared/types.ts";
 
@@ -98,6 +100,21 @@ export const promptKitApi = {
 
   updateState(patch: Partial<PromptKitState>): Promise<{ ok: true; state: PromptKitState }> {
     return requestJson("/state", { method: "POST", body: patch });
+  },
+
+  getHistory(id: string): Promise<{ ok: true; templateId: string; revisions: TemplateRevision[] }> {
+    return requestJson(`/templates/history?id=${encodeURIComponent(id)}`);
+  },
+
+  rollbackTemplate(
+    id: string,
+    revisionId: string,
+  ): Promise<{ ok: true; template: PromptTemplate; templates: PromptTemplate[] }> {
+    return requestJson("/templates/rollback", { method: "POST", body: { id, revisionId } });
+  },
+
+  getPresets(sessionId: string): Promise<PresetsPayload> {
+    return requestJson(`/presets?sessionId=${encodeURIComponent(sessionId)}`);
   },
 
   /**

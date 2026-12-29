@@ -8,6 +8,7 @@ import {
   type OptimizeMode,
   type PromptKitState,
   type PromptTemplate,
+  type TemplateRevision,
   type TemplateScene,
 } from "../shared/types.ts";
 import { createBuiltinTemplates } from "./builtin.ts";
@@ -29,13 +30,33 @@ interface TemplatesFile {
   templates: PromptTemplate[];
 }
 
+interface HistoryFile {
+  version: 1;
+  /** 模板 id → 历史快照，最新在前。 */
+  revisions: Record<string, TemplateRevision[]>;
+}
+
+const MAX_REVISIONS = 20;
+
 function defaultState(): PromptKitState {
   return {
     version: 1,
     mruIds: ["builtin-proposal-review", "builtin-wechat-article", "builtin-code-review"],
     lastOptimizeMode: "structure",
     optimizeModel: null,
+    presetBindings: {},
   };
+}
+
+function sanitizePresetBindings(raw: unknown, validIds: Set<string>): Record<string, string[]> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const out: Record<string, string[]> = {};
+  for (const [presetId, ids] of Object.entries(raw as Record<string, unknown>)) {
+    if (!presetId || !Array.isArray(ids)) continue;
+    const kept = [...new Set(ids.filter((id): id is string => typeof id === "string" && validIds.has(id)))];
+    if (kept.length > 0) out[presetId] = kept;
+  }
+  return out;
 }
 
 function isValidScene(value: unknown): value is TemplateScene {
@@ -108,6 +129,7 @@ export class PromptKitStore {
   readonly paths: PromptKitPaths;
   private templates: PromptTemplate[] = [];
   private state: PromptKitState = defaultState();
+  private history: Record<string, TemplateRevision[]> = {};
 
   constructor(paths: PromptKitPaths) {
     this.paths = paths;
@@ -145,11 +167,48 @@ export class PromptKitStore {
           : defaultState().mruIds,
         lastOptimizeMode: isValidMode(parsed?.lastOptimizeMode) ? parsed.lastOptimizeMode : "structure",
         optimizeModel: isValidModelRef(parsed?.optimizeModel) ? parsed.optimizeModel : null,
+        presetBindings: sanitizePresetBindings(parsed?.presetBindings, validIds),
       };
     } else {
       this.state = defaultState();
       this.persistState();
     }
+
+    // 历史是附属状态：缺失或结构异常一律视为空历史，不阻断插件加载
+    this.history = {};
+    if (existsSync(this.paths.historyPath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(this.paths.historyPath, "utf8")) as Partial<HistoryFile>;
+        const revisions = parsed?.revisions;
+        if (revisions && typeof revisions === "object" && !Array.isArray(revisions)) {
+          for (const [id, list] of Object.entries(revisions)) {
+            if (!Array.isArray(list)) continue;
+            const kept = list
+              .filter(
+                (item): item is TemplateRevision =>
+                  Boolean(item) &&
+                  typeof item.revisionId === "string" &&
+                  typeof item.name === "string" &&
+                  typeof item.body === "string" &&
+                  isValidScene(item.scene),
+              )
+              .slice(0, MAX_REVISIONS);
+            if (kept.length > 0) this.history[id] = kept;
+          }
+        }
+      } catch (err) {
+        console.warn(
+          `[prompt-kit] 历史文件解析失败，已按空历史启动：${this.paths.historyPath}`,
+          err,
+        );
+        this.history = {};
+      }
+    }
+  }
+
+  private persistHistory(next: Record<string, TemplateRevision[]> = this.history): void {
+    const payload: HistoryFile = { version: 1, revisions: next };
+    writeJsonAtomic(this.paths.historyPath, payload, this.paths.dataDir);
   }
 
   private persistTemplates(nextTemplates: PromptTemplate[] = this.templates): void {
@@ -171,6 +230,9 @@ export class PromptKitStore {
       mruIds: [...this.state.mruIds],
       lastOptimizeMode: this.state.lastOptimizeMode,
       optimizeModel: this.state.optimizeModel ? { ...this.state.optimizeModel } : null,
+      presetBindings: Object.fromEntries(
+        Object.entries(this.state.presetBindings).map(([presetId, ids]) => [presetId, [...ids]]),
+      ),
     };
   }
 
@@ -194,8 +256,9 @@ export class PromptKitStore {
 
     // 仅允许原地更新用户模板；内置模板编辑一律另存为新的 user 模板
     if (existingIdx >= 0 && this.templates[existingIdx].source === "user") {
+      const prev = this.templates[existingIdx];
       const updated: PromptTemplate = {
-        ...this.templates[existingIdx],
+        ...prev,
         name,
         description,
         scene,
@@ -208,6 +271,35 @@ export class PromptKitStore {
       // 先写盘成功再更新内存，防止 IO 失败污染运行态
       this.persistTemplates(nextTemplates);
       this.templates = nextTemplates;
+      const unchanged =
+        prev.name === name &&
+        prev.description === description &&
+        prev.scene === scene &&
+        prev.icon === icon &&
+        prev.body === body;
+      // 内容无变化不产生历史，避免重复保存堆出无意义版本
+      if (!unchanged) {
+        const snapshot: TemplateRevision = {
+          revisionId: randomUUID(),
+          name: prev.name,
+          description: prev.description,
+          scene: prev.scene,
+          icon: prev.icon,
+          body: prev.body,
+          savedAt: prev.updatedAt,
+        };
+        const nextHistory = {
+          ...this.history,
+          [prev.id]: [snapshot, ...(this.history[prev.id] ?? [])].slice(0, MAX_REVISIONS),
+        };
+        // 历史为附属状态：写失败不影响已成功的保存
+        try {
+          this.persistHistory(nextHistory);
+          this.history = nextHistory;
+        } catch {
+          // 忽略历史写盘失败
+        }
+      }
       return updated;
     }
 
@@ -266,6 +358,15 @@ export class PromptKitStore {
     const nextState: PromptKitState = {
       ...this.state,
       mruIds: this.state.mruIds.filter((item) => item !== id),
+      presetBindings: sanitizePresetBindings(
+        Object.fromEntries(
+          Object.entries(this.state.presetBindings).map(([presetId, ids]) => [
+            presetId,
+            ids.filter((item) => item !== id),
+          ]),
+        ),
+        new Set(nextTemplates.map((t) => t.id)),
+      ),
     };
     // 删除模板为主操作；MRU 状态文件为可恢复附属状态，写失败不回滚已成功的删除
     this.persistTemplates(nextTemplates);
@@ -275,6 +376,16 @@ export class PromptKitStore {
       this.state = nextState;
     } catch {
       // 忽略附属 MRU 写盘失败，下次读取会自动过滤不存在的模板 id
+    }
+    if (this.history[id]) {
+      const nextHistory = { ...this.history };
+      delete nextHistory[id];
+      try {
+        this.persistHistory(nextHistory);
+        this.history = nextHistory;
+      } catch {
+        // 忽略附属历史写盘失败
+      }
     }
     return { deletedId: id };
   }
@@ -351,8 +462,44 @@ export class PromptKitStore {
         model: input.optimizeModel.model.trim(),
       };
     }
+    if (input.presetBindings !== undefined) {
+      next.presetBindings = sanitizePresetBindings(
+        input.presetBindings,
+        new Set(this.templates.map((t) => t.id)),
+      );
+    }
     this.persistState(next);
     this.state = next;
     return this.getState();
+  }
+
+  listHistory(idRaw: unknown): TemplateRevision[] {
+    const id = typeof idRaw === "string" ? idRaw.trim() : "";
+    if (!this.templates.some((t) => t.id === id)) {
+      throw new PromptKitError(404, "NOT_FOUND", `模板不存在：${id}`);
+    }
+    return (this.history[id] ?? []).map((item) => ({ ...item }));
+  }
+
+  rollbackTemplate(idRaw: unknown, revisionIdRaw: unknown): PromptTemplate {
+    const id = typeof idRaw === "string" ? idRaw.trim() : "";
+    const revisionId = typeof revisionIdRaw === "string" ? revisionIdRaw.trim() : "";
+    const target = this.templates.find((t) => t.id === id);
+    if (!target || target.source !== "user") {
+      throw new PromptKitError(404, "NOT_FOUND", `模板不存在：${id}`);
+    }
+    const revision = (this.history[id] ?? []).find((item) => item.revisionId === revisionId);
+    if (!revision) {
+      throw new PromptKitError(404, "REVISION_NOT_FOUND", `历史版本不存在：${revisionId || id}`);
+    }
+    // 走保存路径：当前内容也会进历史，回滚本身可再次撤销
+    return this.saveTemplate({
+      id,
+      name: revision.name,
+      description: revision.description,
+      scene: revision.scene,
+      icon: revision.icon,
+      body: revision.body,
+    });
   }
 }

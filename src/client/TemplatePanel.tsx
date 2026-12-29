@@ -62,9 +62,18 @@ export function TemplatePanel({
   const isReadonly = (inputState?.phase ?? "plain") !== "plain" || Boolean(binding?.isBlocked?.());
   const hasDraft = (inputState?.draft?.trim().length ?? 0) > 0;
 
+  const presetBindings = snap.state.presetBindings;
+  const presetPinnedIds = useMemo(() => {
+    const presetId = snap.presetId;
+    return presetId ? (presetBindings[presetId] ?? []) : [];
+  }, [snap.presetId, presetBindings]);
+  const currentPresetName = snap.presetId
+    ? (snap.presets.find((p) => p.id === snap.presetId)?.name ?? snap.presetId)
+    : "";
+
   const filteredTemplates = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return snap.templates.filter((t) => {
+    const list = snap.templates.filter((t) => {
       if (sceneFilter === "disabled") {
         if (t.enabled) return false;
       } else {
@@ -77,7 +86,12 @@ export function TemplatePanel({
         field.toLowerCase().includes(q),
       );
     });
-  }, [snap.templates, query, sceneFilter, favOnly]);
+    if (presetPinnedIds.length === 0) return list;
+    // 当前 agentPreset 绑定的模板按绑定顺序置顶，其余保持原有顺序
+    const rank = new Map(presetPinnedIds.map((id, index) => [id, index]));
+    const pos = (id: string) => rank.get(id) ?? Number.MAX_SAFE_INTEGER;
+    return [...list].sort((a, b) => pos(a.id) - pos(b.id));
+  }, [snap.templates, query, sceneFilter, favOnly, presetPinnedIds]);
 
   const activeTemplate = useMemo(() => {
     const found = filteredTemplates.find((t) => t.id === snap.selectedTemplateId);
@@ -196,6 +210,7 @@ export function TemplatePanel({
     try {
       const res = await promptKitApi.deleteTemplate(tpl.id);
       controller.setTemplates(res.templates, res.templates.find((x) => x.enabled)?.id ?? null);
+      controller.setState(res.state);
       controller.showNotice("已删除模板");
     } catch (err) {
       controller.showNotice(err instanceof Error ? err.message : String(err));
@@ -355,6 +370,11 @@ export function TemplatePanel({
                   <span className="pk-tpl-name pk-clip">{tpl.name}</span>
                   <span className="pk-tpl-desc pk-clip">{tpl.enabled ? tpl.description : "已停用"}</span>
                 </span>
+                {presetPinnedIds.includes(tpl.id) && (
+                  <span className="pk-accent" title="当前预设置顶">
+                    <Icon name="bot" />
+                  </span>
+                )}
                 {tpl.starred && <span className="pk-accent"><Icon name="star" filled /></span>}
               </button>
             ))
@@ -588,6 +608,34 @@ export function TemplatePanel({
               <Icon name="history" />
               <span>{activeTemplate.enabled ? "停用模板" : "启用模板"}</span>
             </button>
+            {activeTemplate.source === "user" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void controller.openHistory(activeTemplate.id);
+                }}
+              >
+                <Icon name="clock" />
+                <span>版本历史</span>
+              </button>
+            )}
+            {snap.presetId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  void controller.togglePresetBinding(activeTemplate.id);
+                }}
+              >
+                <Icon name="bot" />
+                <span>
+                  {controller.isPresetBound(activeTemplate.id)
+                    ? `从「${currentPresetName}」移除`
+                    : `置顶到「${currentPresetName}」`}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
